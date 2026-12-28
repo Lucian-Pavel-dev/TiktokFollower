@@ -41,21 +41,32 @@ final class VysorWindows {
                     && !WindowInput.INSTANCE.IsIconic(window);
         }
 
+        boolean isDevice() {
+            return !"Vysor".equalsIgnoreCase(title.strip());
+        }
+
         String clickFollow() throws Exception {
+            return clickFollow(false) ? "Follow click sent" : "No Follow button found";
+        }
+
+        boolean clickFollow(boolean scrollIfMissing) throws Exception {
             User32 desktop = User32.INSTANCE;
             if (!available()) {
-                return "Open the selected Vysor window";
+                throw new IllegalStateException("Open the selected Vysor window");
             }
             Robot robot = new Robot();
             desktop.SetForegroundWindow(window);
-            robot.delay(250);
+            Thread.sleep(250);
             RECT bounds = new RECT();
             if (!window.equals(desktop.GetForegroundWindow()) || !desktop.GetWindowRect(window, bounds)) {
-                return "Could not activate Vysor";
+                throw new IllegalStateException("Could not activate Vysor");
             }
             Point match = FollowDetector.first(robot.createScreenCapture(bounds.toRectangle()));
             if (match == null) {
-                return "No Follow button found";
+                if (scrollIfMissing && !Thread.currentThread().isInterrupted() && !scrollDown()) {
+                    throw new IllegalStateException("Could not scroll Vysor");
+                }
+                return false;
             }
             int x = bounds.left + match.x;
             int y = bounds.top + match.y;
@@ -63,12 +74,18 @@ final class VysorWindows {
             HWND hit = WindowInput.INSTANCE.WindowFromPoint(new POINT.ByValue(x, y));
             if (hit == null || !window.equals(desktop.GetAncestor(hit, 2))
                     || !window.equals(desktop.GetForegroundWindow()) || !available()) {
-                return "Vysor window changed";
+                throw new IllegalStateException("Vysor window changed");
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException();
             }
             robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
-            robot.delay(60);
-            robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
-            return "Follow click sent";
+            try {
+                robot.delay(60);
+            } finally {
+                robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+            }
+            return true;
         }
 
         boolean scrollDown() {
