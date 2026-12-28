@@ -10,6 +10,7 @@ import javax.swing.table.DefaultTableModel;
 public final class VysorFrame extends JFrame {
     private final JButton refresh = new JButton("Refresh");
     private final JButton scroll = new JButton("Scroll");
+    private final JButton follow = new JButton("Click Follow");
     private List<VysorWindows.Window> windows = List.of();
     private final JLabel status = new JLabel();
     private final DefaultTableModel model = new DefaultTableModel(new String[]{"Window title", "Handle"}, 0) {
@@ -24,9 +25,42 @@ public final class VysorFrame extends JFrame {
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        scroll.setEnabled(false);
-        table.getSelectionModel().addListSelectionListener(event ->
-                scroll.setEnabled(refresh.isEnabled() && table.getSelectedRow() >= 0));
+        Runnable updateActions = () -> {
+            boolean enabled = refresh.isEnabled() && table.getSelectedRow() >= 0;
+            scroll.setEnabled(enabled);
+            follow.setEnabled(enabled);
+        };
+        updateActions.run();
+        table.getSelectionModel().addListSelectionListener(event -> updateActions.run());
+        follow.addActionListener(event -> {
+            VysorWindows.Window selected = windows.get(table.getSelectedRow());
+            refresh.setEnabled(false);
+            updateActions.run();
+            table.setEnabled(false);
+            status.setText("Finding Follow...");
+            new SwingWorker<String, Void>() {
+                @Override
+                protected String doInBackground() throws Exception {
+                    return selected.clickFollow();
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        status.setText(get());
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        status.setText("Click interrupted");
+                    } catch (ExecutionException ex) {
+                        status.setText("Could not click Follow");
+                    } finally {
+                        table.setEnabled(true);
+                        refresh.setEnabled(true);
+                        updateActions.run();
+                    }
+                }
+            }.execute();
+        });
         scroll.addActionListener(event -> {
             int row = table.getSelectedRow();
             if (row >= 0) {
@@ -42,6 +76,7 @@ public final class VysorFrame extends JFrame {
         footer.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         footer.add(status, BorderLayout.CENTER);
         JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 5, 0));
+        actions.add(follow);
         actions.add(scroll);
         actions.add(refresh);
         footer.add(actions, BorderLayout.EAST);
@@ -55,6 +90,7 @@ public final class VysorFrame extends JFrame {
     private void loadWindows() {
         refresh.setEnabled(false);
         scroll.setEnabled(false);
+        follow.setEnabled(false);
         status.setText("Reading windows…");
         new SwingWorker<List<VysorWindows.Window>, Void>() {
             @Override

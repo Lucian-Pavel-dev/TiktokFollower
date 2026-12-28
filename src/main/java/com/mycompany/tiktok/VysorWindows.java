@@ -7,6 +7,10 @@ import com.sun.jna.platform.win32.User32;
 import com.sun.jna.platform.win32.WinDef.HWND;
 import com.sun.jna.platform.win32.WinDef.LPARAM;
 import com.sun.jna.platform.win32.WinDef.RECT;
+import com.sun.jna.platform.win32.WinDef.POINT;
+import java.awt.Point;
+import java.awt.Robot;
+import java.awt.event.InputEvent;
 import com.sun.jna.platform.win32.WinDef.WPARAM;
 import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.platform.win32.WinNT;
@@ -17,8 +21,9 @@ import java.util.List;
 import java.util.Map;
 
 final class VysorWindows {
-    private interface WheelInput extends StdCallLibrary {
-        WheelInput INSTANCE = Native.load("user32", WheelInput.class);
+    private interface WindowInput extends StdCallLibrary {
+        WindowInput INSTANCE = Native.load("user32", WindowInput.class);
+        HWND WindowFromPoint(POINT.ByValue point);
         boolean IsIconic(HWND window);
         boolean PostMessageW(HWND window, int message, WPARAM wParam, LPARAM lParam);
     }
@@ -28,12 +33,47 @@ final class VysorWindows {
             return "0x" + Long.toHexString(Pointer.nativeValue(window.getPointer()));
         }
 
-        boolean scrollDown() {
+        private boolean available() {
             User32 desktop = User32.INSTANCE;
             IntByReference pid = new IntByReference();
             desktop.GetWindowThreadProcessId(window, pid);
-            if (pid.getValue() != processId || !desktop.IsWindowVisible(window)
-                    || WheelInput.INSTANCE.IsIconic(window)) {
+            return pid.getValue() == processId && desktop.IsWindowVisible(window)
+                    && !WindowInput.INSTANCE.IsIconic(window);
+        }
+
+        String clickFollow() throws Exception {
+            User32 desktop = User32.INSTANCE;
+            if (!available()) {
+                return "Open the selected Vysor window";
+            }
+            Robot robot = new Robot();
+            desktop.SetForegroundWindow(window);
+            robot.delay(250);
+            RECT bounds = new RECT();
+            if (!window.equals(desktop.GetForegroundWindow()) || !desktop.GetWindowRect(window, bounds)) {
+                return "Could not activate Vysor";
+            }
+            Point match = FollowDetector.first(robot.createScreenCapture(bounds.toRectangle()));
+            if (match == null) {
+                return "No Follow button found";
+            }
+            int x = bounds.left + match.x;
+            int y = bounds.top + match.y;
+            robot.mouseMove(x, y);
+            HWND hit = WindowInput.INSTANCE.WindowFromPoint(new POINT.ByValue(x, y));
+            if (hit == null || !window.equals(desktop.GetAncestor(hit, 2))
+                    || !window.equals(desktop.GetForegroundWindow()) || !available()) {
+                return "Vysor window changed";
+            }
+            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+            robot.delay(60);
+            robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+            return "Follow click sent";
+        }
+
+        boolean scrollDown() {
+            User32 desktop = User32.INSTANCE;
+            if (!available()) {
                 return false;
             }
 
@@ -58,7 +98,7 @@ final class VysorWindows {
             // WM_MOUSEWHEEL uses packed screen coordinates and a signed wheel delta.
             int coordinates = (y << 16) | (x & 0xffff);
             int wheelDelta = -120;
-            return WheelInput.INSTANCE.PostMessageW(target[0], 0x020A,
+            return WindowInput.INSTANCE.PostMessageW(target[0], 0x020A,
                     new WPARAM(wheelDelta << 16), new LPARAM(coordinates));
         }
     }
