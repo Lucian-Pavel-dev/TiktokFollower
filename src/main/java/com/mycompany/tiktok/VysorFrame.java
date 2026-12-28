@@ -1,0 +1,72 @@
+package com.mycompany.tiktok;
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+
+public final class VysorFrame extends JFrame {
+    private final JButton refresh = new JButton("Refresh");
+    private final JLabel status = new JLabel();
+    private final DefaultTableModel model = new DefaultTableModel(new String[]{"Window title", "Handle"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+
+    public VysorFrame() {
+        super("tiktok | Vysor windows");
+        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        JTable table = new JTable(model);
+        table.setRowHeight(26);
+        table.getColumnModel().getColumn(1).setMaxWidth(145);
+        table.setPreferredScrollableViewportSize(new Dimension(520, 280));
+        add(new JScrollPane(table), BorderLayout.CENTER);
+        JPanel footer = new JPanel(new BorderLayout());
+        footer.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        footer.add(status, BorderLayout.CENTER);
+        footer.add(refresh, BorderLayout.EAST);
+        add(footer, BorderLayout.SOUTH);
+        refresh.addActionListener(event -> loadWindows());
+        pack();
+        setLocationRelativeTo(null);
+        loadWindows();
+    }
+
+    private void loadWindows() {
+        refresh.setEnabled(false);
+        status.setText("Reading windows…");
+        new SwingWorker<List<VysorWindows.Window>, Void>() {
+            @Override
+            protected List<VysorWindows.Window> doInBackground() {
+                return VysorWindows.list();
+            }
+
+            @Override
+            protected void done() {
+                model.setRowCount(0);
+                try {
+                    List<VysorWindows.Window> windows = get();
+                    for (VysorWindows.Window window : windows) {
+                        model.addRow(new Object[]{window.title(), window.handle()});
+                    }
+                    status.setText(windows.isEmpty() ? "No Vysor windows found" : windows.size() + " windows");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    status.setText("Refresh interrupted");
+                } catch (ExecutionException ex) {
+                    status.setText("Could not read Windows desktop");
+                } finally {
+                    refresh.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new VysorFrame().setVisible(true));
+    }
+}
