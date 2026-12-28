@@ -4,6 +4,11 @@ import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.User32;
+import com.sun.jna.platform.win32.WinDef.HWND;
+import com.sun.jna.platform.win32.WinDef.LPARAM;
+import com.sun.jna.platform.win32.WinDef.RECT;
+import com.sun.jna.platform.win32.WinDef.WPARAM;
+import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.platform.win32.WinNT;
 import com.sun.jna.ptr.IntByReference;
 import java.util.ArrayList;
@@ -12,7 +17,51 @@ import java.util.List;
 import java.util.Map;
 
 final class VysorWindows {
-    record Window(String title, String handle) {}
+    private interface WheelInput extends StdCallLibrary {
+        WheelInput INSTANCE = Native.load("user32", WheelInput.class);
+        boolean IsIconic(HWND window);
+        boolean PostMessageW(HWND window, int message, WPARAM wParam, LPARAM lParam);
+    }
+
+    record Window(String title, HWND window, int processId) {
+        String handle() {
+            return "0x" + Long.toHexString(Pointer.nativeValue(window.getPointer()));
+        }
+
+        boolean scrollDown() {
+            User32 desktop = User32.INSTANCE;
+            IntByReference pid = new IntByReference();
+            desktop.GetWindowThreadProcessId(window, pid);
+            if (pid.getValue() != processId || !desktop.IsWindowVisible(window)
+                    || WheelInput.INSTANCE.IsIconic(window)) {
+                return false;
+            }
+
+            HWND[] target = {window};
+            desktop.EnumChildWindows(window, (child, data) -> {
+                char[] name = new char[64];
+                desktop.GetClassName(child, name, name.length);
+                if (desktop.IsWindowVisible(child)
+                        && "Chrome_RenderWidgetHostHWND".equals(Native.toString(name))) {
+                    target[0] = child;
+                    return false;
+                }
+                return true;
+            }, null);
+
+            RECT bounds = new RECT();
+            if (!desktop.GetWindowRect(target[0], bounds)) {
+                return false;
+            }
+            int x = (bounds.left + bounds.right) / 2;
+            int y = (bounds.top + bounds.bottom) / 2;
+            // WM_MOUSEWHEEL uses packed screen coordinates and a signed wheel delta.
+            int coordinates = (y << 16) | (x & 0xffff);
+            int wheelDelta = -120;
+            return WheelInput.INSTANCE.PostMessageW(target[0], 0x020A,
+                    new WPARAM(wheelDelta << 16), new LPARAM(coordinates));
+        }
+    }
 
     static List<Window> list() {
         User32 desktop = User32.INSTANCE;
@@ -31,8 +80,7 @@ final class VysorWindows {
             if (processes.computeIfAbsent(pid.getValue(), VysorWindows::isVysor)) {
                 char[] title = new char[length + 1];
                 if (desktop.GetWindowText(window, title, title.length) > 0) {
-                    long handle = Pointer.nativeValue(window.getPointer());
-                    windows.add(new Window(Native.toString(title), "0x" + Long.toHexString(handle)));
+                    windows.add(new Window(Native.toString(title), window, pid.getValue()));
                 }
             }
             return true;

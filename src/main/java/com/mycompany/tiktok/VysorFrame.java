@@ -9,6 +9,8 @@ import javax.swing.table.DefaultTableModel;
 
 public final class VysorFrame extends JFrame {
     private final JButton refresh = new JButton("Refresh");
+    private final JButton scroll = new JButton("Scroll");
+    private List<VysorWindows.Window> windows = List.of();
     private final JLabel status = new JLabel();
     private final DefaultTableModel model = new DefaultTableModel(new String[]{"Window title", "Handle"}, 0) {
         @Override
@@ -21,6 +23,17 @@ public final class VysorFrame extends JFrame {
         super("tiktok | Vysor windows");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         JTable table = new JTable(model);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        scroll.setEnabled(false);
+        table.getSelectionModel().addListSelectionListener(event ->
+                scroll.setEnabled(refresh.isEnabled() && table.getSelectedRow() >= 0));
+        scroll.addActionListener(event -> {
+            int row = table.getSelectedRow();
+            if (row >= 0) {
+                status.setText(windows.get(row).scrollDown()
+                        ? "Scroll sent" : "Could not scroll. Refresh the window list.");
+            }
+        });
         table.setRowHeight(26);
         table.getColumnModel().getColumn(1).setMaxWidth(145);
         table.setPreferredScrollableViewportSize(new Dimension(520, 280));
@@ -28,7 +41,10 @@ public final class VysorFrame extends JFrame {
         JPanel footer = new JPanel(new BorderLayout());
         footer.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         footer.add(status, BorderLayout.CENTER);
-        footer.add(refresh, BorderLayout.EAST);
+        JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 5, 0));
+        actions.add(scroll);
+        actions.add(refresh);
+        footer.add(actions, BorderLayout.EAST);
         add(footer, BorderLayout.SOUTH);
         refresh.addActionListener(event -> loadWindows());
         pack();
@@ -38,6 +54,7 @@ public final class VysorFrame extends JFrame {
 
     private void loadWindows() {
         refresh.setEnabled(false);
+        scroll.setEnabled(false);
         status.setText("Reading windows…");
         new SwingWorker<List<VysorWindows.Window>, Void>() {
             @Override
@@ -48,8 +65,9 @@ public final class VysorFrame extends JFrame {
             @Override
             protected void done() {
                 model.setRowCount(0);
+                windows = List.of();
                 try {
-                    List<VysorWindows.Window> windows = get();
+                    windows = get();
                     for (VysorWindows.Window window : windows) {
                         model.addRow(new Object[]{window.title(), window.handle()});
                     }
