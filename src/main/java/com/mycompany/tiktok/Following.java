@@ -9,8 +9,9 @@ import javax.swing.SwingUtilities;
 final class Following {
     private final ReentrantLock desktop = new ReentrantLock(true);
     private final List<Thread> workers;
-    private final int seconds;
-    private final int limit;
+    private int seconds;
+    private int limit;
+    private boolean limitReached;
     private final Consumer<String> progress;
     private volatile boolean stopped;
     private int clicks;
@@ -37,8 +38,8 @@ final class Following {
                 Thread.currentThread().interrupt();
                 return;
             }
-            String result = clicks == limit ? "Limit reached" : "Stopped";
-            if (failure != null && clicks < limit) {
+            String result = limitReached ? "Limit reached" : "Stopped";
+            if (failure != null && !limitReached) {
                 result = failure;
             }
             String message = result + " (" + clicks + " clicks sent)";
@@ -46,7 +47,38 @@ final class Following {
         }, "Follow completion").start();
     }
 
-    void stop() {
+    synchronized void setSeconds(int seconds) {
+        this.seconds = seconds;
+        notifyAll();
+    }
+
+    synchronized void setLimit(int limit) {
+        if (!stopped) {
+            this.limit = limit;
+            reportProgress();
+        }
+    }
+
+    private synchronized void reportProgress() {
+        String message = clicks + " / " + limit + " clicks sent";
+        SwingUtilities.invokeLater(() -> progress.accept(message));
+        if (clicks >= limit) {
+            limitReached = true;
+            stop();
+        }
+    }
+
+    private synchronized void waitAfterClick(long clickedAt) throws InterruptedException {
+        while (!stopped) {
+            long remaining = TimeUnit.SECONDS.toNanos(seconds) - (System.nanoTime() - clickedAt);
+            if (remaining <= 0) {
+                return;
+            }
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        }
+    }
+
+    synchronized void stop() {
         stopped = true;
         workers.forEach(Thread::interrupt);
     }
@@ -55,6 +87,7 @@ final class Following {
         try {
             while (!stopped) {
                 boolean clicked;
+                long clickedAt = 0;
                 desktop.lockInterruptibly();
                 try {
                     if (stopped) {
@@ -62,12 +95,10 @@ final class Following {
                     }
                     clicked = device.clickFollow(true);
                     if (clicked) {
-                        clicks++;
-                        String message = clicks + " / " + limit + " clicks sent";
-                        SwingUtilities.invokeLater(() -> progress.accept(message));
-                        if (clicks == limit) {
-                            stop();
-                            return;
+                        clickedAt = System.nanoTime();
+                        synchronized (this) {
+                            clicks++;
+                            reportProgress();
                         }
                     }
                 } catch (InterruptedException ex) {
@@ -81,7 +112,7 @@ final class Following {
                     desktop.unlock();
                 }
                 if (clicked) {
-                    TimeUnit.SECONDS.sleep(seconds);
+                    waitAfterClick(clickedAt);
                 } else {
                     Thread.sleep(500);
                 }

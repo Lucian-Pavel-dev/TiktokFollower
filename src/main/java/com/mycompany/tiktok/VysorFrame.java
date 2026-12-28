@@ -7,6 +7,10 @@ import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
@@ -18,8 +22,12 @@ public final class VysorFrame extends JFrame {
     private final JLabel status = new JLabel();
     private final JButton start = new JButton("Start following");
     private final JLabel count = new JLabel("(0/0)");
-    private final JSpinner interval = new JSpinner(new SpinnerNumberModel(30, 0, Integer.MAX_VALUE, 1));
-    private final JSpinner limit = new JSpinner(new SpinnerNumberModel(1000, 1, Integer.MAX_VALUE, 1));
+    private final Path settingsFile = Path.of(System.getProperty("user.home"), ".tiktok.properties");
+    private final Properties preferences = loadSettings();
+    private final JSpinner interval = new JSpinner(new SpinnerNumberModel(
+            readSetting("waitSeconds", 30, 0), 0, Integer.MAX_VALUE, 1));
+    private final JSpinner limit = new JSpinner(new SpinnerNumberModel(
+            readSetting("followLimit", 1000, 1), 1, Integer.MAX_VALUE, 1));
     private final JTable table = new JTable();
     private Following following;
     private final DefaultTableModel model = new DefaultTableModel(new String[]{"Use", "Window title", "Handle"}, 0) {
@@ -33,6 +41,37 @@ public final class VysorFrame extends JFrame {
             return column == 0 && windows.get(row).isDevice();
         }
     };
+
+    private Properties loadSettings() {
+        Properties settings = new Properties();
+        if (Files.exists(settingsFile)) {
+            try (var input = Files.newInputStream(settingsFile)) {
+                settings.load(input);
+            } catch (IOException | IllegalArgumentException ex) {
+                status.setText("Could not read " + settingsFile);
+            }
+        }
+        return settings;
+    }
+
+    private int readSetting(String key, int fallback, int minimum) {
+        try {
+            int value = Integer.parseInt(preferences.getProperty(key));
+            return value >= minimum ? value : fallback;
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+
+    private void saveSettings() {
+        preferences.setProperty("waitSeconds", interval.getValue().toString());
+        preferences.setProperty("followLimit", limit.getValue().toString());
+        try (var output = Files.newOutputStream(settingsFile)) {
+            preferences.store(output, null);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, "Could not save " + settingsFile);
+        }
+    }
 
     public VysorFrame() {
         super("tiktok | Vysor windows");
@@ -108,6 +147,18 @@ public final class VysorFrame extends JFrame {
         JPanel total = new JPanel(new FlowLayout(FlowLayout.LEFT));
         total.add(new JLabel("Stop after"));
         total.add(limit);
+        interval.addChangeListener(event -> {
+            saveSettings();
+            if (following != null) {
+                following.setSeconds((int) interval.getValue());
+            }
+        });
+        limit.addChangeListener(event -> {
+            saveSettings();
+            if (following != null) {
+                following.setLimit((int) limit.getValue());
+            }
+        });
         total.add(new JLabel("total follows"));
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT));
         controls.add(start);
@@ -187,8 +238,6 @@ public final class VysorFrame extends JFrame {
 
     private void setRunning(boolean running) {
         table.setEnabled(!running);
-        interval.setEnabled(!running);
-        limit.setEnabled(!running);
         refresh.setEnabled(!running);
         scroll.setEnabled(!running && table.getSelectedRow() >= 0);
         follow.setEnabled(!running && table.getSelectedRow() >= 0);
